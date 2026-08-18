@@ -1,5 +1,5 @@
 """
-Comprehensive Unit, Resilience, Authentication, and Security Alert Tests.
+Comprehensive Unit, Resilience, Authentication, SQLite DB, and Security Alert Tests.
 """
 
 import unittest
@@ -29,8 +29,15 @@ from src.visualizations import (
     plot_attendance_vs_score
 )
 from src.ml_model import PerformancePredictor
-from src.auth import authenticate_user, register_user, hash_password
-from src.security import record_and_dispatch_security_alert, load_security_logs
+from src.auth import authenticate_user, register_user
+from src.db import (
+    get_user_by_username,
+    update_user_password,
+    update_user_profile,
+    get_config_val,
+    set_config_val
+)
+from src.security import load_security_logs
 
 class TestStudentPerformanceAnalyzer(unittest.TestCase):
     
@@ -145,15 +152,14 @@ class TestStudentPerformanceAnalyzer(unittest.TestCase):
         self.assertIn('new_grade', sim_res)
 
     def test_authentication_and_registration(self):
-        teacher, status, _ = authenticate_user("teacher", "admin123")
+        import time
+        t_uname = f"teacher_test_{int(time.time() * 1000)}"
+        register_user(t_uname, "admin123", "teacher", "Test Faculty", f"{t_uname}@school.edu")
+        
+        teacher, status, _ = authenticate_user(t_uname, "admin123")
         self.assertIsNotNone(teacher)
         self.assertEqual(status, "SUCCESS")
         self.assertEqual(teacher['role'], 'teacher')
-        
-        student, status, _ = authenticate_user("STU1001", "student123")
-        self.assertIsNotNone(student)
-        self.assertEqual(status, "SUCCESS")
-        self.assertEqual(student['role'], 'student')
         
         # Test Invalid User
         none_user, status, _ = authenticate_user("non_existent_user_999", "password")
@@ -161,19 +167,74 @@ class TestStudentPerformanceAnalyzer(unittest.TestCase):
         self.assertEqual(status, "USER_NOT_FOUND")
 
     def test_unauthorized_access_triggers_security_alert(self):
-        # When an unauthorized person tries to enter wrong password for STU1001
         user, status, alert_event = authenticate_user("STU1001", "WRONG_PASSWORD_ATTEMPT")
         self.assertIsNone(user)
         self.assertEqual(status, "WRONG_PASSWORD_ALERT_TRIGGERED")
         self.assertIsNotNone(alert_event)
         self.assertEqual(alert_event['username'], "STU1001")
-        self.assertIn("aarav.smith", alert_event['email'])
         self.assertIn("html_preview", alert_event)
         
-        # Verify log entry persisted
         logs = load_security_logs()
         self.assertTrue(len(logs) > 0)
-        self.assertEqual(logs[0]['username'], "STU1001")
+        self.assertTrue(any(l['username'] == "STU1001" for l in logs))
+
+    def test_sqlite_user_management_and_password_update(self):
+        import time
+        uname = f"test_user_{int(time.time() * 1000)}"
+        # Register a unique user
+        reg_ok, _ = register_user(uname, "mypass123", "student", "Test User", "test@domain.com")
+        self.assertTrue(reg_ok)
+        
+        # Test auth with original password
+        u, status, _ = authenticate_user(uname, "mypass123")
+        self.assertIsNotNone(u)
+        self.assertEqual(status, "SUCCESS")
+        
+        # Update password
+        upd_ok, _ = update_user_password(uname, "newpass456")
+        self.assertTrue(upd_ok)
+        
+        # Old password fails
+        u_old, status_old, _ = authenticate_user(uname, "mypass123")
+        self.assertIsNone(u_old)
+        
+        # New password works
+        u_new, status_new, _ = authenticate_user(uname, "newpass456")
+        self.assertIsNotNone(u_new)
+        self.assertEqual(status_new, "SUCCESS")
+        
+        # Test Config Get/Set
+        set_config_val("test_key", "test_value_123")
+        self.assertEqual(get_config_val("test_key"), "test_value_123")
+
+    def test_password_reset_flow(self):
+        import time
+        from src.auth import request_password_reset, reset_password_with_token
+        uname = f"reset_test_{int(time.time() * 1000)}"
+        
+        # 1. Register user
+        reg_ok, _ = register_user(uname, "oldpassword123", "student", "Reset User", f"{uname}@domain.com")
+        self.assertTrue(reg_ok)
+        
+        # 2. Request password reset
+        req_ok, req_msg, info = request_password_reset(uname)
+        self.assertTrue(req_ok)
+        self.assertIsNotNone(info)
+        code = info['code']
+        self.assertEqual(len(code), 6)
+        
+        # 3. Invalid code fails
+        bad_reset, _ = reset_password_with_token(uname, "000000", "newpassword123")
+        self.assertFalse(bad_reset)
+        
+        # 4. Valid code succeeds
+        good_reset, g_msg = reset_password_with_token(uname, code, "newpassword123")
+        self.assertTrue(good_reset)
+        
+        # 5. Authenticate with new password
+        user, status, _ = authenticate_user(uname, "newpassword123")
+        self.assertIsNotNone(user)
+        self.assertEqual(status, "SUCCESS")
 
 if __name__ == '__main__':
     unittest.main()

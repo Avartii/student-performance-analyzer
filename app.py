@@ -1,6 +1,7 @@
 """
 Student Performance Analyzer - Streamlit Application
-Includes Role-Based Authentication, Real SMTP Email Alerts & Security Dashboard.
+Production-Ready Academic Intelligence, Role-Based Access Control,
+Password Reset OTP Verification, and Real-Time Security Email Alerts.
 """
 
 import streamlit as st
@@ -31,8 +32,28 @@ from src.visualizations import (
     plot_attendance_vs_score
 )
 from src.ml_model import PerformancePredictor
-from src.auth import authenticate_user, register_user
-from src.security import load_security_logs, load_email_config, save_email_config, send_real_email, format_security_email_html
+from src.auth import (
+    authenticate_user,
+    register_user,
+    request_password_reset,
+    reset_password_with_token,
+    list_all_students
+)
+from src.db import (
+    get_config_val,
+    set_config_val,
+    update_user_password,
+    update_user_profile,
+    get_all_users,
+    get_user_by_username
+)
+from src.security import (
+    load_security_logs,
+    load_email_config,
+    save_email_config,
+    send_real_email,
+    format_security_email_html
+)
 
 # Set Streamlit Page Configuration
 st.set_page_config(
@@ -42,7 +63,7 @@ st.set_page_config(
     initial_sidebar_state="expanded"
 )
 
-# Custom CSS
+# Custom CSS for modern styling and card designs
 st.markdown("""
 <style>
     @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
@@ -113,25 +134,31 @@ if 'user' not in st.session_state:
     st.session_state['user'] = None
 if 'last_security_alert' not in st.session_state:
     st.session_state['last_security_alert'] = None
+if 'reset_info' not in st.session_state:
+    st.session_state['reset_info'] = None
 
 def logout():
     st.session_state['authenticated'] = False
     st.session_state['user'] = None
     st.session_state['last_security_alert'] = None
+    st.session_state['reset_info'] = None
     st.rerun()
 
 def login(user_data):
     st.session_state['authenticated'] = True
     st.session_state['user'] = user_data
     st.session_state['last_security_alert'] = None
+    st.session_state['reset_info'] = None
     st.rerun()
+
+is_production_mode = get_config_val("production_mode", "false").lower() == "true"
 
 # ----------------- AUTHENTICATION VIEW (IF NOT LOGGED IN) -----------------
 if not st.session_state['authenticated']:
     st.markdown("""
     <div class="hero-banner" style="text-align: center;">
-        <div class="hero-title">🎓 EduMetrics Portal Login & Security Shield</div>
-        <div class="hero-subtitle">Sign in to access your portal. Protected with Real-Time Unauthorized Access Email Alerts.</div>
+        <div class="hero-title">🎓 EduMetrics Institutional Portal</div>
+        <div class="hero-subtitle">Sign in to access your confidential academic performance dashboard & analytics.</div>
     </div>
     """, unsafe_allow_html=True)
 
@@ -153,7 +180,8 @@ if not st.session_state['authenticated']:
                     </div>
                 </div>
                 <div style="margin-top:12px; font-size:13px; color:#991B1B; background:#FEE2E2; padding:10px 14px; border-radius:6px;">
-                    📧 <b>Security Dispatch:</b> An automated security email alert was sent to <b>{alert['email']}</b> notifying the owner.
+                    📧 <b>Security Dispatch:</b> Sent to registered address <b>{alert['email']}</b>.<br>
+                    <span style="font-size:12px; color:#7F1D1D;">Status: <b>{alert['status']}</b> ({alert['delivery_message']})</span>
                 </div>
             </div>
             """, unsafe_allow_html=True)
@@ -161,17 +189,17 @@ if not st.session_state['authenticated']:
             with st.expander("📨 View Dispatched Security Alert Email", expanded=False):
                 st.components.v1.html(alert['html_preview'], height=380, scrolling=True)
 
-        auth_tab1, auth_tab2, auth_tab3 = st.tabs(["🔑 Sign In", "📝 Create New Account", "🛡️ Recent Security Activity"])
+        auth_tab1, auth_tab2, auth_tab3 = st.tabs(["🔑 Sign In", "🔓 Forgot Password", "📝 Register New Account"])
         
         # --- TAB 1: SIGN IN ---
         with auth_tab1:
             st.markdown("### Account Login")
-            st.caption("Enter your username / student ID and password to access the portal.")
+            st.caption("Enter your username or Student ID and confidential password.")
             
             with st.form("login_form"):
-                username_input = st.text_input("Username / Student ID", placeholder="e.g. teacher or STU1001")
-                password_input = st.text_input("Password", type="password", placeholder="Enter password")
-                submit_login = st.form_submit_button("🚀 Sign In", use_container_width=True)
+                username_input = st.text_input("Username / Student ID", placeholder="Enter your ID or username")
+                password_input = st.text_input("Password", type="password", placeholder="Enter your password")
+                submit_login = st.form_submit_button("🚀 Sign In to Portal", use_container_width=True)
                 
                 if submit_login:
                     user_data, status, alert_event = authenticate_user(username_input, password_input)
@@ -183,45 +211,97 @@ if not st.session_state['authenticated']:
                     else:
                         st.error("❌ Account not found. Please check your username or register a new account.")
                         
-            st.markdown("---")
-            st.markdown("#### ⚡ 1-Click Quick Demo Logins")
-            st.caption("Test different role views instantly:")
-            
-            quick_c1, quick_c2 = st.columns(2)
-            with quick_c1:
-                if st.button("🧑‍🏫 Login as Teacher", use_container_width=True):
-                    demo_teacher, _, _ = authenticate_user("teacher", "admin123")
-                    if demo_teacher:
-                        login(demo_teacher)
-            with quick_c2:
-                if st.button("🎓 Login as Student", use_container_width=True):
-                    demo_student, _, _ = authenticate_user("STU1001", "student123")
-                    if demo_student:
-                        login(demo_student)
-                        
-            st.markdown("""
-            <div style="background:#F8FAFC; border:1px solid #E2E8F0; border-radius:10px; padding:14px; margin-top:16px; font-size:13px; color:#475569;">
-                <b>Default Demo Credentials:</b><br>
-                • <b>Teacher / Admin:</b> Username: <code>teacher</code> | Password: <code>admin123</code><br>
-                • <b>Student:</b> Username: <code>STU1001</code> | Password: <code>student123</code><br><br>
-                💡 <i>Try entering a wrong password (e.g. <code>STU1001</code> + <code>wrong123</code>) to test the security alert!</i>
-            </div>
-            """, unsafe_allow_html=True)
+            # Only show demo shortcuts if Production Mode is OFF
+            if not is_production_mode:
+                st.markdown("---")
+                st.markdown("#### ⚡ 1-Click Quick Demo Logins *(Demo Mode)*")
+                st.caption("Test different role views instantly (can be hidden in Admin Settings):")
+                
+                quick_c1, quick_c2 = st.columns(2)
+                with quick_c1:
+                    if st.button("🧑‍🏫 Login as Teacher", use_container_width=True):
+                        demo_teacher, _, _ = authenticate_user("teacher", "admin123")
+                        if demo_teacher:
+                            login(demo_teacher)
+                with quick_c2:
+                    if st.button("🎓 Login as Student", use_container_width=True):
+                        demo_student, _, _ = authenticate_user("STU1001", "student123")
+                        if demo_student:
+                            login(demo_student)
+                            
+                st.markdown("""
+                <div style="background:#F8FAFC; border:1px solid #E2E8F0; border-radius:10px; padding:14px; margin-top:16px; font-size:13px; color:#475569;">
+                    <b>Default Demo Credentials:</b><br>
+                    • <b>Teacher / Admin:</b> Username: <code>teacher</code> | Password: <code>admin123</code><br>
+                    • <b>Student:</b> Username: <code>STU1001</code> | Password: <code>student123</code><br>
+                    💡 <i>To hide this box for real-world production, toggle 'Production Privacy Mode' in Admin Settings.</i>
+                </div>
+                """, unsafe_allow_html=True)
 
-        # --- TAB 2: SIGN UP ---
+        # --- TAB 2: FORGOT PASSWORD ---
         with auth_tab2:
-            st.markdown("### Create an Account")
-            st.caption("Register as a Teacher or Student with email security notification.")
+            st.markdown("### 🔓 Account Recovery & Password Reset")
+            st.caption("Forgot your password? We will dispatch a 6-digit verification code to your registered email.")
+            
+            # Step 1: Request OTP Code
+            with st.form("forgot_pwd_request_form"):
+                recov_user_or_email = st.text_input("Enter Username, Student ID, or Registered Email:", placeholder="e.g. STU1001 or yourname@gmail.com")
+                req_btn = st.form_submit_button("📩 Send 6-Digit Reset Code", use_container_width=True)
+                
+                if req_btn:
+                    ok, msg, info = request_password_reset(recov_user_or_email)
+                    if ok:
+                        st.session_state['reset_info'] = info
+                        st.success(f"✅ {msg}")
+                    else:
+                        st.error(msg)
+                        
+            if st.session_state.get('reset_info'):
+                r_info = st.session_state['reset_info']
+                st.markdown(f"""
+                <div style="background:#EFF6FF; border:1px solid #93C5FD; border-radius:8px; padding:14px; margin:16px 0; font-size:13.5px; color:#1E40AF;">
+                    📨 <b>Reset Code Dispatched:</b> Code sent to <b>{r_info['email']}</b> for account <b>{r_info['username']}</b>.<br>
+                    <span style="font-size:12px; color:#3B82F6;">{r_info['delivery_message']}</span>
+                </div>
+                """, unsafe_allow_html=True)
+                
+                with st.expander("📬 View Dispatched Password Reset Email / OTP Code", expanded=True):
+                    st.components.v1.html(r_info['html_preview'], height=340, scrolling=True)
+                
+                # Step 2: Verify OTP and Set New Password
+                st.markdown("#### Step 2: Enter Verification Code & Set New Password")
+                with st.form("forgot_pwd_verify_form"):
+                    code_input = st.text_input("Enter 6-Digit Verification Code:", placeholder="e.g. 123456", max_chars=6)
+                    new_pwd_input = st.text_input("Enter New Password:", type="password", placeholder="At least 4 characters")
+                    confirm_pwd_input = st.text_input("Confirm New Password:", type="password", placeholder="Repeat new password")
+                    
+                    submit_reset_btn = st.form_submit_button("🔑 Save New Password & Unlock Account", use_container_width=True)
+                    
+                    if submit_reset_btn:
+                        if new_pwd_input != confirm_pwd_input:
+                            st.error("❌ Passwords do not match.")
+                        else:
+                            success, r_msg = reset_password_with_token(r_info['username'], code_input, new_pwd_input)
+                            if success:
+                                st.success("🎉 Password successfully reset! You can now switch to the 'Sign In' tab and log in.")
+                                st.session_state['reset_info'] = None
+                            else:
+                                st.error(f"❌ {r_msg}")
+
+        # --- TAB 3: SIGN UP ---
+        with auth_tab3:
+            st.markdown("### Create Your Confidential Account")
+            st.caption("Register as a Teacher or Student with real-time email security alerts.")
             
             with st.form("signup_form"):
                 reg_role = st.selectbox("Select Your Role:", ["Student", "Teacher / Admin"])
                 reg_name = st.text_input("Full Name", placeholder="e.g. John Doe")
-                reg_email = st.text_input("Real Email Address (For Security Alerts)", placeholder="e.g. yourname@gmail.com")
-                reg_username = st.text_input("Choose Username / ID", placeholder="e.g. jdoe or STU2001")
+                reg_email = st.text_input("Your Real Email Address (For Security Alerts & Password Resets)", placeholder="e.g. yourname@gmail.com")
+                reg_username = st.text_input("Choose Unique Username / Student ID", placeholder="e.g. jdoe or STU2001")
                 reg_student_id = None
                 if reg_role == "Student":
-                    reg_student_id = st.text_input("Student ID (Optional)", placeholder="e.g. STU1001")
-                reg_password = st.text_input("Choose Password", type="password", placeholder="At least 4 characters")
+                    reg_student_id = st.text_input("Student ID (If applicable)", placeholder="e.g. STU1001")
+                reg_password = st.text_input("Set Secure Private Password", type="password", placeholder="At least 4 characters")
                 
                 submit_signup = st.form_submit_button("✨ Register Account", use_container_width=True)
                 
@@ -241,24 +321,6 @@ if not st.session_state['authenticated']:
                     else:
                         st.error(msg)
                         
-        # --- TAB 3: SECURITY LOGS ---
-        with auth_tab3:
-            st.markdown("### 🛡️ Live Security Audit Log")
-            st.caption("Recent unauthorized access attempts and automated email dispatches.")
-            sec_logs = load_security_logs()
-            if sec_logs:
-                sec_df = pd.DataFrame(sec_logs)[['timestamp', 'username', 'name', 'email', 'status', 'ip_address']]
-                st.dataframe(sec_df.rename(columns={
-                    'timestamp': 'Timestamp',
-                    'username': 'Target ID',
-                    'name': 'Account Name',
-                    'email': 'Alert Sent To',
-                    'status': 'Action Taken',
-                    'ip_address': 'Origin IP'
-                }), use_container_width=True, hide_index=True)
-            else:
-                st.info("No security incidents logged yet. System is operating normally.")
-                        
     st.stop()
 
 # =========================================================================
@@ -267,6 +329,7 @@ if not st.session_state['authenticated']:
 current_user = st.session_state['user']
 user_role = current_user.get('role', 'student')
 user_name = current_user.get('name', 'User')
+current_username = current_user.get('username', '')
 
 # Load the master dataset
 sample_file = os.path.join(os.path.dirname(__file__), "data", "sample_students.csv")
@@ -369,13 +432,14 @@ if user_role == 'teacher':
     predictor = PerformancePredictor()
     predictor.fit(filtered_df)
 
-    tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
+    tab1, tab2, tab3, tab4, tab5, tab6, tab7 = st.tabs([
         "📊 Class Overview & KPIs",
         "📈 Subject & Correlation Insights",
         "👤 Student Spotlight & Report Cards",
         "⚠️ At-Risk Early Warning",
         "🔮 What-If Grade Predictor",
-        "🛡️ Security & Real Email Dispatch"
+        "🛡️ Security & Real Email Dispatch",
+        "⚙️ My Profile & Admin Settings"
     ])
 
     # --- TAB 1: CLASS OVERVIEW ---
@@ -565,25 +629,33 @@ if user_role == 'teacher':
     # --- TAB 6: SECURITY & REAL EMAIL DISPATCH ---
     with tab6:
         st.subheader("🛡️ Real-Time Security Shield & Real Email Configuration")
-        
         email_cfg = load_email_config()
         
-        st.markdown("### ⚙️ Connect Real SMTP Email Service")
-        st.caption("Configure your Gmail, Outlook, or Institutional SMTP server to deliver actual security emails directly to inboxes.")
+        st.markdown("### ⚙️ Connect Real SMTP Email Service (Gmail / Outlook)")
+        st.caption("Deliver actual security alert and password reset emails directly to student & teacher inboxes.")
         
+        with st.expander("💡 Click for Step-by-Step Gmail App Password Guide", expanded=False):
+            st.markdown("""
+            **How to connect a Gmail address:**
+            1. Open your **Google Account** (myaccount.google.com).
+            2. Go to **Security** and make sure **2-Step Verification** is turned ON.
+            3. In the search bar at the top, type **App passwords** (or go to `myaccount.google.com/apppasswords`).
+            4. Name it `EduMetrics` and click **Create**.
+            5. Copy the 16-letter code generated by Google (e.g. `abcd efgh ijkl mnop`).
+            6. Paste it into the **SMTP App Password** field below!
+            """)
+            
         with st.form("smtp_config_form"):
             c_enable = st.toggle("Enable Real SMTP Email Dispatch", value=email_cfg.get("enabled", False))
-            
             sc1, sc2 = st.columns(2)
             with sc1:
                 c_server = st.text_input("SMTP Server Host", value=email_cfg.get("smtp_server", "smtp.gmail.com"))
                 c_port = st.number_input("SMTP Port", min_value=1, max_value=65535, value=int(email_cfg.get("smtp_port", 587)))
             with sc2:
-                c_user = st.text_input("SMTP Username / Email Address", value=email_cfg.get("smtp_user", ""), placeholder="e.g. school.alerts@gmail.com")
-                c_pass = st.text_input("SMTP App Password", type="password", value=email_cfg.get("smtp_password", ""), placeholder="16-character App Password")
+                c_user = st.text_input("SMTP Email Address (Sender)", value=email_cfg.get("smtp_user", ""), placeholder="e.g. yourschool.alerts@gmail.com")
+                c_pass = st.text_input("SMTP App Password", type="password", value=email_cfg.get("smtp_password", ""), placeholder="16-character Google App Password")
                 
             c_sender = st.text_input("Sender Display Name", value=email_cfg.get("sender_name", "EduMetrics Security Shield"))
-            
             save_btn = st.form_submit_button("💾 Save SMTP Configuration", use_container_width=True)
             if save_btn:
                 updated_cfg = {
@@ -614,7 +686,7 @@ if user_role == 'teacher':
             else:
                 curr_cfg = load_email_config()
                 if not curr_cfg.get("smtp_user") or not curr_cfg.get("smtp_password"):
-                    st.warning("⚠️ Please fill in and save your SMTP Username and Password in the form above first.")
+                    st.warning("⚠️ Please fill in and save your SMTP Username and App Password in the form above first.")
                 else:
                     with st.spinner("Dispatching email via SMTP..."):
                         test_html = format_security_email_html(
@@ -630,38 +702,74 @@ if user_role == 'teacher':
                             html_body=test_html,
                             config=curr_cfg
                         )
-                        if ok:
-                            st.success(f"🎉 {msg} Check your inbox (and spam folder)!")
-                        else:
-                            st.error(f"❌ {msg}")
+                        if ok: st.success(f"🎉 {msg} Check your inbox (and spam folder)!")
+                        else: st.error(f"❌ {msg}")
                             
         st.markdown("---")
         st.markdown("### 📋 Institutional Security Incident Log")
         sec_logs = load_security_logs()
         if sec_logs:
             sec_df = pd.DataFrame(sec_logs)[['timestamp', 'username', 'name', 'email', 'status', 'ip_address']]
-            st.dataframe(sec_df.rename(columns={
-                'timestamp': 'Timestamp',
-                'username': 'Target ID',
-                'name': 'Account Name',
-                'email': 'Alert Sent To',
-                'status': 'Action Taken',
-                'ip_address': 'Origin IP'
-            }), use_container_width=True, hide_index=True)
-            
+            st.dataframe(sec_df.rename(columns={'timestamp': 'Timestamp', 'username': 'Target ID', 'name': 'Account Name', 'email': 'Alert Sent To', 'status': 'Action Taken', 'ip_address': 'Origin IP'}), use_container_width=True, hide_index=True)
             st.markdown("#### Sample Recent Email Alert Dispatch")
             st.components.v1.html(sec_logs[0]['html_preview'], height=380, scrolling=True)
         else:
             st.info("✅ No security incidents detected. System is operating safely.")
 
+    # --- TAB 7: PROFILE & ADMIN SETTINGS ---
+    with tab7:
+        st.subheader("⚙️ Institutional Security & System Settings")
+        
+        prof_c1, prof_c2 = st.columns(2)
+        with prof_c1:
+            st.markdown("#### 🔒 Production Privacy Mode")
+            curr_prod = get_config_val("production_mode", "false").lower() == "true"
+            prod_toggle = st.toggle("Enable Production Mode (Hides demo shortcuts & hint boxes from login page)", value=curr_prod)
+            if st.button("💾 Save Mode Setting"):
+                set_config_val("production_mode", "true" if prod_toggle else "false")
+                st.success("Mode updated! The login page will reflect this change.")
+                st.rerun()
+                
+            st.markdown("---")
+            st.markdown("#### 🔑 Update My Password")
+            with st.form("update_teacher_pwd"):
+                new_pwd = st.text_input("New Confidential Password", type="password")
+                confirm_pwd = st.text_input("Confirm New Password", type="password")
+                if st.form_submit_button("Update Password"):
+                    if new_pwd != confirm_pwd:
+                        st.error("Passwords do not match.")
+                    else:
+                        ok, msg = update_user_password(current_username, new_pwd)
+                        if ok: st.success(msg)
+                        else: st.error(msg)
+                        
+        with prof_c2:
+            st.markdown("#### 👤 Update My Faculty Profile")
+            with st.form("update_teacher_profile"):
+                new_name_val = st.text_input("Faculty Name", value=user_name)
+                new_email_val = st.text_input("Security Alert Email", value=current_user.get('email', ''))
+                if st.form_submit_button("Save Profile Changes"):
+                    ok, msg = update_user_profile(current_username, new_name_val, new_email_val)
+                    if ok:
+                        current_user['name'] = new_name_val
+                        current_user['email'] = new_email_val
+                        st.session_state['user'] = current_user
+                        st.success(msg)
+                        st.rerun()
+                    else: st.error(msg)
+                    
+            st.markdown("---")
+            st.markdown("#### 👥 Registered Accounts Roster")
+            all_users_list = get_all_users()
+            if all_users_list:
+                st.dataframe(pd.DataFrame(all_users_list)[['id', 'username', 'role', 'name', 'email', 'created_at', 'last_login']], use_container_width=True, hide_index=True)
+
 
 # ----------------- ROLE 2: STUDENT PORTAL -----------------
 else:
-    # Student Role
     student_id = current_user.get('student_id') or current_user.get('username')
     df, subject_cols = load_data(sample_path=sample_file)
     
-    # Try finding student profile
     profile = get_student_profile(df, student_id, subject_cols)
     if profile is None:
         profile = get_student_profile(df, "STU1001", subject_cols)
@@ -688,11 +796,10 @@ else:
             st.write(f"• **Class Rank:** #{profile['class_rank']} of {profile['total_students']}")
             st.write(f"• **Attendance:** {profile['attendance_pct']}%")
 
-    # Main Student Banner
     st.markdown(f"""
     <div class="hero-banner" style="background: linear-gradient(135deg, #065F46 0%, #10B981 50%, #34D399 100%);">
         <div class="hero-title">👋 Welcome, {user_name}!</div>
-        <div class="hero-subtitle">Student Portal | Track your personalized report card, subject radar benchmarks, and simulate grade improvements.</div>
+        <div class="hero-subtitle">Student Portal | Track your personalized report card, subject radar benchmarks, and manage your private account.</div>
     </div>
     """, unsafe_allow_html=True)
 
@@ -700,17 +807,17 @@ else:
         st.warning("⚠️ Academic records are being processed for your account.")
         st.stop()
 
-    stu_tab1, stu_tab2, stu_tab3, stu_tab4 = st.tabs([
+    stu_tab1, stu_tab2, stu_tab3, stu_tab4, stu_tab5 = st.tabs([
         "👤 My Academic Report Card",
         "🔮 My 'What-If' Grade Simulator",
         "📚 Curriculum & Class Benchmarks",
-        "🛡️ My Account Security Activity"
+        "🛡️ My Account Security Activity",
+        "⚙️ My Profile & Password"
     ])
 
     # --- STUDENT TAB 1: REPORT CARD ---
     with stu_tab1:
         st.subheader("Personal Performance Summary")
-        
         p1, p2, p3, p4, p5 = st.columns(5)
         with p1: st.metric("Letter Grade", f"Grade {profile['letter_grade']}")
         with p2: st.metric("Overall Score", f"{profile['average_percentage']}%")
@@ -719,7 +826,6 @@ else:
         with p5: st.metric("Study Time", f"{profile['study_hours_weekly']} hrs/wk" if profile['study_hours_weekly'] is not None else "N/A")
         
         st.markdown("<br>", unsafe_allow_html=True)
-        
         rc1, rc2 = st.columns(2)
         with rc1: st.plotly_chart(plot_student_radar(profile), use_container_width=True)
         with rc2: st.plotly_chart(plot_student_bar_comparison(profile), use_container_width=True)
@@ -743,7 +849,6 @@ else:
     with stu_tab2:
         st.subheader("🔮 Grade Improvement Simulator")
         st.caption("See how adjusting your weekly study schedule and attendance can boost your final grades.")
-        
         predictor = PerformancePredictor()
         predictor.fit(df)
         
@@ -767,12 +872,7 @@ else:
             
         with sim_c2:
             st.markdown("#### Projected Grade Outcome")
-            sim_mod = {
-                'attendance_pct': target_attendance,
-                'study_hours_weekly': target_study_hours,
-                'assignments_completed_pct': target_assignments,
-                'midterm_score': stu_base['midterm_score']
-            }
+            sim_mod = {'attendance_pct': target_attendance, 'study_hours_weekly': target_study_hours, 'assignments_completed_pct': target_assignments, 'midterm_score': stu_base['midterm_score']}
             sim_res = predictor.simulate(stu_base, sim_mod)
             delta_color = "normal" if sim_res['delta'] >= 0 else "inverse"
             
@@ -794,29 +894,55 @@ else:
     with stu_tab3:
         st.subheader("Anonymized Class Curriculum Benchmarks")
         st.caption("Compare how subjects are performing overall without compromising individual privacy.")
-        
         subject_stats = compute_subject_statistics(df, subject_cols)
         if not subject_stats.empty:
             st.dataframe(subject_stats[['Subject', 'Average', 'Pass Rate (%)', 'Min', 'Max']], use_container_width=True, hide_index=True)
             st.plotly_chart(plot_subject_boxplots(df, subject_cols), use_container_width=True)
-        else:
-            st.info("Subject benchmark statistics are not available.")
+        else: st.info("Subject benchmark statistics are not available.")
 
     # --- STUDENT TAB 4: SECURITY HISTORY ---
     with stu_tab4:
         st.subheader("🛡️ My Account Security & Access History")
         st.caption(f"Security logs specifically matching your account (`{student_id}`).")
-        
         all_logs = load_security_logs()
         my_logs = [l for l in all_logs if l.get('username', '').lower() == str(student_id).lower()]
         
         if my_logs:
             my_sec_df = pd.DataFrame(my_logs)[['timestamp', 'status', 'ip_address', 'email']]
-            st.dataframe(my_sec_df.rename(columns={
-                'timestamp': 'Timestamp',
-                'status': 'Event Status',
-                'ip_address': 'Origin IP',
-                'email': 'Notification Sent To'
-            }), use_container_width=True, hide_index=True)
+            st.dataframe(my_sec_df.rename(columns={'timestamp': 'Timestamp', 'status': 'Event Status', 'ip_address': 'Origin IP', 'email': 'Notification Sent To'}), use_container_width=True, hide_index=True)
         else:
             st.success("✅ No unauthorized attempts detected on your account.")
+
+    # --- STUDENT TAB 5: PROFILE & PASSWORD ---
+    with stu_tab5:
+        st.subheader("⚙️ My Private Profile & Password")
+        st.caption("Keep your credentials private and update your security notification email.")
+        
+        sp1, sp2 = st.columns(2)
+        with sp1:
+            st.markdown("#### 🔑 Change My Password")
+            with st.form("stu_change_pwd"):
+                stu_new_pwd = st.text_input("New Private Password", type="password")
+                stu_confirm_pwd = st.text_input("Confirm New Password", type="password")
+                if st.form_submit_button("Update Password"):
+                    if stu_new_pwd != stu_confirm_pwd:
+                        st.error("Passwords do not match.")
+                    else:
+                        ok, msg = update_user_password(current_username, stu_new_pwd)
+                        if ok: st.success(msg)
+                        else: st.error(msg)
+                        
+        with sp2:
+            st.markdown("#### 📧 My Alert Email")
+            with st.form("stu_change_email"):
+                stu_name_val = st.text_input("My Full Name", value=user_name)
+                stu_email_val = st.text_input("My Real Email (For Security Alerts)", value=current_user.get('email', ''))
+                if st.form_submit_button("Save Alert Email"):
+                    ok, msg = update_user_profile(current_username, stu_name_val, stu_email_val)
+                    if ok:
+                        current_user['name'] = stu_name_val
+                        current_user['email'] = stu_email_val
+                        st.session_state['user'] = current_user
+                        st.success(msg)
+                        st.rerun()
+                    else: st.error(msg)

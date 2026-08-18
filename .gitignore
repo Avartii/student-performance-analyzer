@@ -1,0 +1,26 @@
+# Python Bytecode & Cache
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Virtual Environments
+venv/
+env/
+ENV/
+.env
+
+# Streamlit Local Secrets & Configuration
+.streamlit/secrets.toml
+
+# Local SQLite Database & Incident Logs (Keeps private school/student data off GitHub)
+data/*.db
+data/*.sqlite
+data/*.json
+!data/sample_students.csv
+
+# Temporary OS / IDE Files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

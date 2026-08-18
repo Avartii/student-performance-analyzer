@@ -1,145 +1,124 @@
 """
 Authentication and User Management Module for Student Performance Analyzer.
-Provides Role-Based Access Control (Teacher vs Student), password hashing,
-session persistence, and integration with the Security Email Alert Engine.
+Uses SQLite for user storage, session tracking, password resets, and security alert integration.
 """
 
-import json
-import os
-import hashlib
-from typing import Optional, Dict, Tuple
-from src.security import record_and_dispatch_security_alert
-
-AUTH_DB_FILE = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "users.json")
-
-def hash_password(password: str) -> str:
-    """Hash password using SHA-256 with salt."""
-    salt = "edumetrics_salt_2026"
-    return hashlib.sha256((password + salt).encode('utf-8')).hexdigest()
-
-def get_default_users() -> dict:
-    """Default seed users with configured emails for security alerts."""
-    return {
-        "teacher": {
-            "username": "teacher",
-            "password_hash": hash_password("admin123"),
-            "role": "teacher",
-            "name": "Prof. Anderson",
-            "email": "anderson.faculty@edumetrics-school.edu",
-            "student_id": None
-        },
-        "admin": {
-            "username": "admin",
-            "password_hash": hash_password("admin123"),
-            "role": "teacher",
-            "name": "System Administrator",
-            "email": "admin.security@edumetrics-school.edu",
-            "student_id": None
-        },
-        "STU1001": {
-            "username": "STU1001",
-            "password_hash": hash_password("student123"),
-            "role": "student",
-            "name": "Aarav Smith",
-            "email": "aarav.smith@student-school.edu",
-            "student_id": "STU1001"
-        },
-        "STU1002": {
-            "username": "STU1002",
-            "password_hash": hash_password("student123"),
-            "role": "student",
-            "name": "Emma Johnson",
-            "email": "emma.johnson@student-school.edu",
-            "student_id": "STU1002"
-        },
-        "STU1003": {
-            "username": "STU1003",
-            "password_hash": hash_password("student123"),
-            "role": "student",
-            "name": "Liam Williams",
-            "email": "liam.williams@student-school.edu",
-            "student_id": "STU1003"
-        }
-    }
-
-def load_users() -> dict:
-    """Load user accounts from local JSON file or create with default credentials."""
-    os.makedirs(os.path.dirname(AUTH_DB_FILE), exist_ok=True)
-    if not os.path.exists(AUTH_DB_FILE):
-        default_users = get_default_users()
-        save_users(default_users)
-        return default_users
-    
-    try:
-        with open(AUTH_DB_FILE, "r", encoding="utf-8") as f:
-            data = json.load(f)
-            # Ensure email field exists on all loaded users
-            for u_k, u_v in data.items():
-                if 'email' not in u_v:
-                    u_v['email'] = f"{u_v.get('username', 'user').lower()}@edumetrics-school.edu"
-            return data
-    except Exception:
-        default_users = get_default_users()
-        save_users(default_users)
-        return default_users
-
-def save_users(users: dict) -> None:
-    """Save user accounts to local JSON file."""
-    os.makedirs(os.path.dirname(AUTH_DB_FILE), exist_ok=True)
-    with open(AUTH_DB_FILE, "w", encoding="utf-8") as f:
-        json.dump(users, f, indent=4)
+from datetime import datetime
+from typing import Optional, Dict, Tuple, List
+from src.db import (
+    get_user_by_username,
+    get_all_users,
+    hash_password,
+    update_user_password,
+    update_user_profile,
+    verify_reset_token,
+    get_db_connection
+)
+from src.security import record_and_dispatch_security_alert, dispatch_password_reset_code
 
 def authenticate_user(username: str, password: str) -> Tuple[Optional[Dict], str, Optional[Dict]]:
     """
-    Verify user credentials.
+    Verify user credentials against SQLite database.
     Returns: (user_data or None, status_string, security_alert_event or None)
     """
-    users = load_users()
-    clean_username = username.strip()
-    
-    # Locate user by username or ID
-    matched_user = None
-    for u_key, u_data in users.items():
-        if u_key.lower() == clean_username.lower() or u_data.get('username', '').lower() == clean_username.lower():
-            matched_user = u_data
-            break
-            
-    if not matched_user:
+    clean_u = username.strip()
+    if not clean_u or not password:
+        return None, "INVALID_INPUT", None
+        
+    user = get_user_by_username(clean_u)
+    if not user:
         return None, "USER_NOT_FOUND", None
         
-    # Check password
-    if matched_user['password_hash'] == hash_password(password):
-        return matched_user, "SUCCESS", None
+    # Verify hash
+    if user['password_hash'] == hash_password(password):
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        try:
+            conn = get_db_connection()
+            cursor = conn.cursor()
+            cursor.execute("UPDATE users SET last_login = ? WHERE id = ?", (now_str, user['id']))
+            conn.commit()
+            conn.close()
+        except Exception:
+            pass
+            
+        user_dict = dict(user)
+        user_dict.pop('password_hash', None)
+        return user_dict, "SUCCESS", None
     else:
-        # UNAUTHORIZED ATTEMPT: Trigger security alert & dispatch email notification!
-        alert_event = record_and_dispatch_security_alert(matched_user)
+        alert_event = record_and_dispatch_security_alert(user)
         return None, "WRONG_PASSWORD_ALERT_TRIGGERED", alert_event
 
 def register_user(username: str, password: str, role: str, name: str, email: Optional[str] = None, student_id: Optional[str] = None) -> tuple[bool, str]:
-    """Register a new user with email notification support."""
-    users = load_users()
+    """Register a new user in the SQLite database."""
     clean_username = username.strip()
+    clean_name = name.strip()
     
     if not clean_username or len(clean_username) < 3:
-        return False, "Username must be at least 3 characters long."
+        return False, "Username / ID must be at least 3 characters long."
     if not password or len(password) < 4:
         return False, "Password must be at least 4 characters long."
-    if not name or len(name.strip()) < 2:
+    if not clean_name or len(clean_name) < 2:
         return False, "Please enter a valid full name."
         
-    for u_key, u_data in users.items():
-        if u_key.lower() == clean_username.lower():
-            return False, f"Username '{clean_username}' is already taken. Please choose another."
-            
+    existing = get_user_by_username(clean_username)
+    if existing:
+        return False, f"Username or Email '{clean_username}' is already registered. Please choose another."
+        
     clean_email = email.strip() if email and "@" in email else f"{clean_username.lower()}@student-school.edu"
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    pwd_hash = hash_password(password)
     
-    users[clean_username] = {
-        "username": clean_username,
-        "password_hash": hash_password(password),
-        "role": role,
-        "name": name.strip(),
-        "email": clean_email,
-        "student_id": student_id.strip() if student_id else None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("""
+        INSERT INTO users (username, password_hash, role, name, email, student_id, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        """, (clean_username, pwd_hash, role, clean_name, clean_email, student_id.strip() if student_id else None, now_str))
+        conn.commit()
+        conn.close()
+        return True, f"Account successfully created for {clean_name} ({role.title()})!"
+    except Exception as e:
+        return False, f"Database error: {e}"
+
+def request_password_reset(username_or_email: str) -> Tuple[bool, str, Optional[Dict]]:
+    """Initiate password reset: find user and dispatch 6-digit verification code."""
+    clean_val = username_or_email.strip()
+    if not clean_val:
+        return False, "Please enter your username, student ID, or registered email.", None
+        
+    user = get_user_by_username(clean_val)
+    if not user:
+        return False, f"No account found matching '{clean_val}'. Please check your input.", None
+        
+    ok, msg, code, html_preview = dispatch_password_reset_code(user)
+    info = {
+        "username": user['username'],
+        "email": user['email'],
+        "name": user['name'],
+        "code": code,
+        "delivery_message": msg,
+        "html_preview": html_preview
     }
-    save_users(users)
-    return True, f"Account successfully created for {name} ({role.title()})!"
+    return True, f"Verification code dispatched to {user['email']}", info
+
+def reset_password_with_token(username_or_email: str, token: str, new_password: str) -> Tuple[bool, str]:
+    """Verify 6-digit OTP token and update password."""
+    clean_val = username_or_email.strip()
+    clean_tok = token.strip()
+    
+    if not clean_tok or len(clean_tok) != 6:
+        return False, "Please enter a valid 6-digit verification code."
+    if not new_password or len(new_password) < 4:
+        return False, "New password must be at least 4 characters long."
+        
+    verified, v_msg = verify_reset_token(clean_val, clean_tok)
+    if not verified:
+        return False, v_msg
+        
+    return update_user_password(clean_val, new_password)
+
+def list_all_students() -> List[Dict]:
+    """List all registered student users."""
+    users = get_all_users()
+    return [u for u in users if u.get('role') == 'student']
