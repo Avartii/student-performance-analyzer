@@ -9,6 +9,8 @@ from src.db import (
     get_user_by_username,
     get_all_users,
     hash_password,
+    verify_password,
+    is_legacy_hash,
     update_user_password,
     update_user_profile,
     verify_reset_token,
@@ -30,7 +32,10 @@ def authenticate_user(username: str, password: str) -> Tuple[Optional[Dict], str
         return None, "USER_NOT_FOUND", None
         
     # Verify hash
-    if user['password_hash'] == hash_password(password):
+    if verify_password(password, user['password_hash']):
+        if is_legacy_hash(user['password_hash']):
+            # Upgrade old hashes the first time the user signs in
+            update_user_password(user['username'], password)
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         try:
             conn = get_db_connection()

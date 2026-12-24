@@ -207,6 +207,27 @@ class TestStudentPerformanceAnalyzer(unittest.TestCase):
         set_config_val("test_key", "test_value_123")
         self.assertEqual(get_config_val("test_key"), "test_value_123")
 
+    def test_passwords_use_unique_salts_and_legacy_hashes_upgrade(self):
+        import hashlib
+        import time
+        from src.db import LEGACY_SALT, get_db_connection, hash_password, is_legacy_hash, verify_password
+        self.assertNotEqual(hash_password("same-pass"), hash_password("same-pass"))
+        self.assertFalse(verify_password("wrong", hash_password("same-pass")))
+
+        uname = f"legacy_{int(time.time() * 1000)}"
+        register_user(uname, "oldpass123", "student", "Legacy User", f"{uname}@domain.com")
+        old_hash = hashlib.sha256(("oldpass123" + LEGACY_SALT).encode()).hexdigest()
+        conn = get_db_connection()
+        conn.execute("UPDATE users SET password_hash = ? WHERE username = ?", (old_hash, uname))
+        conn.commit()
+        conn.close()
+
+        _, status, _ = authenticate_user(uname, "oldpass123")
+        self.assertEqual(status, "SUCCESS")
+        self.assertFalse(is_legacy_hash(get_user_by_username(uname)["password_hash"]))
+        _, status, _ = authenticate_user(uname, "oldpass123")
+        self.assertEqual(status, "SUCCESS")
+
     def test_password_reset_flow(self):
         import time
         from src.auth import request_password_reset, reset_password_with_token

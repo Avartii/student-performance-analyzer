@@ -5,7 +5,7 @@ Uses SQLite for tamper-resistant audit logs and supports production SMTP deliver
 
 import os
 import smtplib
-import random
+import secrets
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from datetime import datetime
@@ -278,7 +278,7 @@ def dispatch_password_reset_code(user_data: dict) -> Tuple[bool, str, str, str]:
     name = user_data.get('name', username)
     
     # Generate secure 6-digit random code
-    reset_code = f"{random.randint(100000, 999999)}"
+    reset_code = f"{secrets.randbelow(900000) + 100000}"
     store_password_reset_token(username, email, reset_code, expires_minutes=15)
     
     html_content = format_password_reset_email_html(name, username, reset_code, expires_minutes=15)
