@@ -93,3 +93,12 @@ To run the automated unit test suite:
 ```powershell
 python -m unittest tests/test_analytics.py
 ```
+
+---
+
+## 🔐 Accounts and security
+
+- Accounts live in a local SQLite database, `data/edumetrics.db`, which is created on first run and never committed.
+- Passwords are stored as PBKDF2-HMAC-SHA256 hashes (600,000 iterations, random salt per user). Older SHA-256 hashes are upgraded at the next sign-in.
+- Password reset codes come from Python's `secrets` module and expire after 15 minutes.
+- **The first run creates demo accounts with public default passwords.** Change them with `python reset_password.py <username> <new password>` before you host the app anywhere.

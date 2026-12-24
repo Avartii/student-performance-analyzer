@@ -7,6 +7,8 @@ security audit logs, password reset tokens, and system configuration.
 import sqlite3
 import os
 import hashlib
+import hmac
+import secrets
 from datetime import datetime, timedelta
 from typing import Optional, Dict, List, Tuple
 
@@ -19,10 +21,27 @@ def get_db_connection() -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     return conn
 
+PBKDF2_ITERATIONS = 600_000
+LEGACY_SALT = "edumetrics_prod_salt_2026"
+
 def hash_password(password: str) -> str:
-    """Hash password using SHA-256 with strong salt."""
-    salt = "edumetrics_prod_salt_2026"
-    return hashlib.sha256((password + salt).encode('utf-8')).hexdigest()
+    """Hash a password with PBKDF2-HMAC-SHA256 and a random salt per user."""
+    salt = secrets.token_bytes(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, PBKDF2_ITERATIONS)
+    return f"pbkdf2_sha256${PBKDF2_ITERATIONS}${salt.hex()}${digest.hex()}"
+
+def is_legacy_hash(stored_hash: str) -> bool:
+    """True for hashes made before PBKDF2 (single SHA-256 with one shared salt)."""
+    return not stored_hash.startswith("pbkdf2_sha256$")
+
+def verify_password(password: str, stored_hash: str) -> bool:
+    """Check a password against a stored hash in constant time."""
+    if is_legacy_hash(stored_hash):
+        candidate = hashlib.sha256((password + LEGACY_SALT).encode("utf-8")).hexdigest()
+        return hmac.compare_digest(candidate, stored_hash)
+    _, iterations, salt, expected = stored_hash.split("$")
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), bytes.fromhex(salt), int(iterations))
+    return hmac.compare_digest(digest.hex(), expected)
 
 def init_database() -> None:
     """Initialize database tables and seed initial administrator if empty."""
